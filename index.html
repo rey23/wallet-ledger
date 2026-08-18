@@ -1,0 +1,1175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Wallet Ledger</title>
+<meta name="description" content="Track GCash, Maya, and other e-wallet cash in/out with per-wallet balances and monthly reports." />
+<meta name="theme-color" content="#14251F" />
+<link rel="manifest" href="manifest.json" />
+<link rel="icon" href="icon-192.png" />
+<link rel="apple-touch-icon" href="icon-192.png" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="Wallet Ledger" />
+
+<script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js" crossorigin></script>
+
+<style>
+  html, body { margin: 0; padding: 0; background: #F4F7F6; }
+  #root:empty::before {
+    content: "Loading Wallet Ledger…";
+    display: block; padding: 60px 20px; text-align: center;
+    font-family: -apple-system, Arial, sans-serif; color: #6B7B75;
+  }
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel" data-presets="react">
+// ---- Local storage shim (mimics the window.storage interface the app uses) ----
+window.storage = {
+  async get(key, shared) {
+    const raw = localStorage.getItem(key);
+    return raw == null ? null : { key, value: raw, shared: !!shared };
+  },
+  async set(key, value, shared) {
+    localStorage.setItem(key, value);
+    return { key, value, shared: !!shared };
+  },
+  async delete(key, shared) {
+    localStorage.removeItem(key);
+    return { key, deleted: true, shared: !!shared };
+  },
+  async list(prefix, shared) {
+    const keys = Object.keys(localStorage).filter((k) => !prefix || k.startsWith(prefix));
+    return { keys, prefix, shared: !!shared };
+  },
+};
+
+const { useState, useEffect, useMemo } = React;
+
+// Small hand-drawn stroke icons (no external icon library needed offline).
+function IconBase({ size = 24, color = "currentColor", strokeWidth = 2, children }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color}
+      strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round">
+      {children}
+    </svg>
+  );
+}
+function Wallet(props) {
+  return (
+    <IconBase {...props}>
+      <rect x="3" y="6" width="18" height="13" rx="2.5" />
+      <path d="M3 10h18" />
+      <circle cx="16.5" cy="14.5" r="1.4" fill={props.color || "currentColor"} stroke="none" />
+    </IconBase>
+  );
+}
+function ArrowDownCircle(props) {
+  return (
+    <IconBase {...props}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 8v8M8.5 12.5L12 16l3.5-3.5" />
+    </IconBase>
+  );
+}
+function ArrowUpCircle(props) {
+  return (
+    <IconBase {...props}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 16V8M8.5 11.5L12 8l3.5 3.5" />
+    </IconBase>
+  );
+}
+function Download(props) {
+  return (
+    <IconBase {...props}>
+      <path d="M12 4v11M8 11.5L12 15.5L16 11.5" />
+      <path d="M4 18h16" />
+    </IconBase>
+  );
+}
+function FileText(props) {
+  return (
+    <IconBase {...props}>
+      <path d="M6 3h8l4 4v14H6z" />
+      <path d="M14 3v4h4" />
+      <path d="M9 12h6M9 15.5h6M9 8.5h2" />
+    </IconBase>
+  );
+}
+function X(props) {
+  return (
+    <IconBase {...props}>
+      <path d="M5 5l14 14M19 5L5 19" />
+    </IconBase>
+  );
+}
+function Trash2(props) {
+  return (
+    <IconBase {...props}>
+      <path d="M4 7h16" />
+      <path d="M9 7V4.5h6V7" />
+      <path d="M6 7l1 13h10l1-13" />
+      <path d="M10 11v6M14 11v6" />
+    </IconBase>
+  );
+}
+function ChevronLeft(props) {
+  return (
+    <IconBase {...props}>
+      <path d="M15 5l-7 7 7 7" />
+    </IconBase>
+  );
+}
+function ChevronRight(props) {
+  return (
+    <IconBase {...props}>
+      <path d="M9 5l7 7-7 7" />
+    </IconBase>
+  );
+}
+function Settings2(props) {
+  return (
+    <IconBase {...props}>
+      <path d="M6 4v6M6 14v6M12 4v10M12 18v2M18 4v3M18 11v9" />
+      <circle cx="6" cy="12" r="2" fill={props.color || "currentColor"} stroke="none" />
+      <circle cx="12" cy="16" r="2" fill={props.color || "currentColor"} stroke="none" />
+      <circle cx="18" cy="9" r="2" fill={props.color || "currentColor"} stroke="none" />
+    </IconBase>
+  );
+}
+function Receipt(props) {
+  return (
+    <IconBase {...props}>
+      <path d="M5 3l1.5 1.2L8 3l1.5 1.2L11 3l1.5 1.2L14 3l1.5 1.2L17 3l1.5 1.2L20 3v18l-1.5-1.2L17 21l-1.5-1.2L14 21l-1.5-1.2L11 21l-1.5-1.2L8 21l-1.5-1.2L5 21z" />
+      <path d="M8 8h8M8 12h8M8 16h5" />
+    </IconBase>
+  );
+}
+function Eye(props) {
+  return (
+    <IconBase {...props}>
+      <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z" />
+      <circle cx="12" cy="12" r="3" />
+    </IconBase>
+  );
+}
+
+
+// ---- design tokens --------------------------------------------------------
+// Passbook / libreta ledger aesthetic: light paper surface, ink-navy text,
+// emerald for money in, brick-red for money out, muted gold for the balance
+// figure — evoking a physical bank passbook rather than a generic fintech UI.
+const WALLETS = ["GCash", "Maya", "GrabPay", "Coins.ph", "Bank Transfer", "Cash", "Other"];
+
+function peso(n) {
+  return new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" }).format(n || 0);
+}
+// Cash In: charge is added on top of the amount (total money moving in).
+// Cash Out: charge is deducted from the amount (total money moving out).
+function txTotal(t) {
+  return t.type === "in" ? t.amount + t.charge : t.amount - t.charge;
+}
+function isoDate(d) {
+  return d.toISOString().slice(0, 10);
+}
+function todayISO() {
+  return isoDate(new Date());
+}
+function monthLabel(d) {
+  return d.toLocaleDateString("en-US", { month: "long", year: "numeric" });
+}
+function sameMonth(txDateStr, monthDate) {
+  const d = new Date(txDateStr + "T00:00:00");
+  return d.getMonth() === monthDate.getMonth() && d.getFullYear() === monthDate.getFullYear();
+}
+
+function App() {
+  const [state, setState] = useState(null); // null = loading
+  const [showAdd, setShowAdd] = useState(false);
+  const [showBalanceModal, setShowBalanceModal] = useState(false);
+  const [showReport, setShowReport] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [monthCursor, setMonthCursor] = useState(() => new Date());
+  const [error, setError] = useState("");
+
+  const [form, setForm] = useState({
+    type: "in",
+    amount: "",
+    charge: "",
+    date: todayISO(),
+    wallet: "GCash",
+    referenceNumber: "",
+    description: "",
+  });
+  const [walletInputs, setWalletInputs] = useState({});
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await window.storage.get("wallet-ledger:state", false);
+        if (res) {
+          const loaded = JSON.parse(res.value);
+          let walletBalances = loaded.walletBalances;
+          let migrated = false;
+
+          if (walletBalances == null && loaded.startingBalance != null) {
+            // Migrating from the single-balance format: the opening balance
+            // becomes the "Cash" wallet's Wallet Balance — rebalance in Settings.
+            walletBalances = { Cash: { cash: 0, wallet: loaded.startingBalance } };
+            migrated = true;
+          } else if (walletBalances && Object.keys(walletBalances).length > 0 && typeof Object.values(walletBalances)[0] === "number") {
+            // Migrating from the single-balance-per-wallet format: that number
+            // becomes each wallet's Wallet Balance, Cash Balance starts at 0.
+            const upgraded = {};
+            Object.keys(walletBalances).forEach((w) => { upgraded[w] = { cash: 0, wallet: walletBalances[w] }; });
+            walletBalances = upgraded;
+            migrated = true;
+          }
+
+          const next = { walletBalances: walletBalances ?? null, transactions: loaded.transactions || [] };
+          setState(next);
+          if (migrated) window.storage.set("wallet-ledger:state", JSON.stringify(next), false).catch(() => {});
+        } else {
+          setState({ walletBalances: null, transactions: [] });
+        }
+      } catch {
+        setState({ walletBalances: null, transactions: [] });
+      }
+    })();
+  }, []);
+
+  async function persist(next) {
+    setState(next);
+    try {
+      await window.storage.set("wallet-ledger:state", JSON.stringify(next), false);
+    } catch {
+      setError("Couldn't save — your last change may not stick around.");
+      setTimeout(() => setError(""), 3000);
+    }
+  }
+
+  function openWalletSettings() {
+    const inputs = {};
+    WALLETS.forEach((w) => {
+      const b = state.walletBalances?.[w] || {};
+      inputs[w] = { cash: b.cash ? String(b.cash) : "", wallet: b.wallet ? String(b.wallet) : "" };
+    });
+    setWalletInputs(inputs);
+    setConfirmReset(false);
+    setShowBalanceModal(true);
+  }
+
+  function resetEverything() {
+    persist({ walletBalances: null, transactions: [] });
+    setConfirmReset(false);
+    setShowBalanceModal(false);
+  }
+
+  function saveWalletBalances(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    const newBalances = { ...(state.walletBalances || {}) };
+    WALLETS.forEach((w) => {
+      const cashVal = parseFloat(walletInputs[w]?.cash);
+      const walletVal = parseFloat(walletInputs[w]?.wallet);
+      newBalances[w] = { cash: isNaN(cashVal) ? 0 : cashVal, wallet: isNaN(walletVal) ? 0 : walletVal };
+    });
+    persist({ ...state, walletBalances: newBalances });
+    setShowBalanceModal(false);
+  }
+
+  function addTransaction(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    const amount = parseFloat(form.amount);
+    if (isNaN(amount) || amount <= 0) return;
+    const charge = parseFloat(form.charge) || 0;
+    const tx = {
+      id: crypto.randomUUID(),
+      type: form.type,
+      amount,
+      charge,
+      date: form.date,
+      wallet: form.wallet,
+      referenceNumber: form.referenceNumber.trim(),
+      description: form.description.trim(),
+    };
+    persist({ ...state, transactions: [tx, ...state.transactions] });
+    setForm({ type: "in", amount: "", charge: "", date: todayISO(), wallet: "GCash", referenceNumber: "", description: "" });
+    setShowAdd(false);
+  }
+
+  function deleteTransaction(id) {
+    persist({ ...state, transactions: state.transactions.filter((t) => t.id !== id) });
+  }
+
+  const walletTotals = useMemo(() => {
+    const totals = {};
+    WALLETS.forEach((w) => {
+      const base = (state && state.walletBalances && state.walletBalances[w]) || { cash: 0, wallet: 0 };
+      totals[w] = { cash: base.cash || 0, wallet: base.wallet || 0 };
+    });
+    if (state) {
+      state.transactions.forEach((t) => {
+        const net = t.type === "in" ? txTotal(t) : -txTotal(t);
+        if (!totals[t.wallet]) totals[t.wallet] = { cash: 0, wallet: 0 };
+        totals[t.wallet].cash += net;
+        totals[t.wallet].wallet += net;
+      });
+    }
+    return totals;
+  }, [state]);
+
+  const totalCash = useMemo(() => Object.values(walletTotals).reduce((a, b) => a + b.cash, 0), [walletTotals]);
+  const totalWalletBal = useMemo(() => Object.values(walletTotals).reduce((a, b) => a + b.wallet, 0), [walletTotals]);
+
+  const currentBalance = useMemo(() => {
+    if (!state || state.walletBalances == null) return null;
+    return totalCash + totalWalletBal;
+  }, [state, totalCash, totalWalletBal]);
+
+  const activeWallets = useMemo(() => {
+    if (!state) return [];
+    return WALLETS.filter(
+      (w) => (state.walletBalances?.[w]?.cash || 0) !== 0 || (state.walletBalances?.[w]?.wallet || 0) !== 0 || state.transactions.some((t) => t.wallet === w)
+    );
+  }, [state]);
+
+  // Balance for a wallet using only transactions strictly before cutoffDateStr (YYYY-MM-DD).
+  function walletBalanceAsOf(wallet, cutoffDateStr) {
+    const base = (state.walletBalances && state.walletBalances[wallet]) || { cash: 0, wallet: 0 };
+    let cash = base.cash || 0;
+    let walletBal = base.wallet || 0;
+    state.transactions.forEach((t) => {
+      if (t.wallet !== wallet || t.date >= cutoffDateStr) return;
+      const net = t.type === "in" ? txTotal(t) : -txTotal(t);
+      cash += net;
+      walletBal += net;
+    });
+    return { cash, wallet: walletBal };
+  }
+  const monthStartStr = `${monthCursor.getFullYear()}-${String(monthCursor.getMonth() + 1).padStart(2, "0")}-01`;
+  const nextMonthDate = new Date(monthCursor.getFullYear(), monthCursor.getMonth() + 1, 1);
+  const nextMonthStartStr = `${nextMonthDate.getFullYear()}-${String(nextMonthDate.getMonth() + 1).padStart(2, "0")}-01`;
+
+  const monthTx = useMemo(() => {
+    if (!state) return [];
+    return state.transactions
+      .filter((t) => sameMonth(t.date, monthCursor))
+      .sort((a, b) => (a.date < b.date ? 1 : -1));
+  }, [state, monthCursor]);
+
+  const walletGroups = useMemo(() => {
+    const groups = {};
+    monthTx.forEach((t) => {
+      if (!groups[t.wallet]) groups[t.wallet] = [];
+      groups[t.wallet].push(t);
+    });
+    return groups;
+  }, [monthTx]);
+  const walletOrder = WALLETS.filter((w) => walletGroups[w]);
+  function walletGroupTotals(txs) {
+    const gIn = txs.filter((t) => t.type === "in").reduce((s, t) => s + txTotal(t), 0);
+    const gOut = txs.filter((t) => t.type === "out").reduce((s, t) => s + txTotal(t), 0);
+    return { gIn, gOut, gNet: gIn - gOut };
+  }
+
+  const summary = useMemo(() => {
+    return monthTx.reduce(
+      (acc, t) => {
+        if (t.type === "in") acc.totalIn += txTotal(t);
+        else acc.totalOut += txTotal(t);
+        acc.totalCharges += t.charge;
+        return acc;
+      },
+      { totalIn: 0, totalOut: 0, totalCharges: 0 }
+    );
+  }, [monthTx]);
+  // Same signed logic as the balance calc: charge comes out of the amount,
+  // so it only ever reduces the size of a cash out's outflow, not adds to it.
+  const net = monthTx.reduce((n, t) => n + (t.type === "in" ? txTotal(t) : -txTotal(t)), 0);
+
+  function downloadCSV() {
+    const header = ["Wallet", "Date", "Type", "Amount", "Charge", "Total", "Reference Number", "Description"];
+    const rows = [];
+    walletOrder.forEach((w) => {
+      const txs = walletGroups[w];
+      const startBal = walletBalanceAsOf(w, monthStartStr);
+      const endBal = walletBalanceAsOf(w, nextMonthStartStr);
+      rows.push([`${w} - STARTING BALANCE`, "", "", "", "", "", "", `Cash ${startBal.cash.toFixed(2)} / Wallet ${startBal.wallet.toFixed(2)}`]);
+      txs.forEach((t) => {
+        rows.push([
+          w,
+          t.date,
+          t.type === "in" ? "Cash In" : "Cash Out",
+          t.amount.toFixed(2),
+          t.charge.toFixed(2),
+          txTotal(t).toFixed(2),
+          t.referenceNumber,
+          t.description.replace(/,/g, ";"),
+        ]);
+      });
+      const { gNet } = walletGroupTotals(txs);
+      rows.push([`${w} TOTAL`, "", "", "", "", gNet.toFixed(2), "", `${txs.length} transaction(s)`]);
+      rows.push([`${w} - ENDING BALANCE`, "", "", "", "", "", "", `Cash ${endBal.cash.toFixed(2)} / Wallet ${endBal.wallet.toFixed(2)}`]);
+      rows.push(["", "", "", "", "", "", "", ""]);
+    });
+    const csv = [header, ...rows].map((r) => r.map((c) => `"${c}"`).join(",")).join("\n");
+    triggerDownload(
+      new Blob([csv], { type: "text/csv" }),
+      `wallet-ledger-${monthCursor.getFullYear()}-${String(monthCursor.getMonth() + 1).padStart(2, "0")}.csv`
+    );
+  }
+
+  function triggerDownload(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function downloadPDF() {
+    const pesoPlain = (n) =>
+      "PHP " + Number(n || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const sanitize = (s) =>
+      String(s || "")
+        .replace(/[\u2013\u2014]/g, "-")
+        .replace(/[\u2018\u2019]/g, "'")
+        .replace(/[\u201C\u201D]/g, '"')
+        .replace(/[^\x20-\x7E]/g, "");
+    const escapePdfText = (s) => s.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
+
+    // --- Low-level PDF table/text drawing --------------------------------
+    const PAGE_W = 612, PAGE_H = 792, MARGIN = 36;
+    const TOP_Y = PAGE_H - MARGIN, BOTTOM_Y = MARGIN;
+    const ROW_H = 13;
+    const FONT_BODY = 8, FONT_HEAD = 8;
+    const charW = (size) => size * 0.6; // Courier is fixed-width at 0.6em
+
+    const pdfPages = [];
+    let cur = { lines: [], y: TOP_Y };
+    let segmentTopY = null;
+
+    function flushPage() {
+      pdfPages.push(cur.lines.join("\n"));
+      cur = { lines: [], y: TOP_Y };
+    }
+    function addText(x, y, size, text, font) {
+      cur.lines.push(`BT /${font || "F1"} ${size} Tf 1 0 0 1 ${x.toFixed(1)} ${y.toFixed(1)} Tm (${escapePdfText(sanitize(text))}) Tj ET`);
+    }
+    function addLine(x1, y1, x2, y2, gray, width) {
+      cur.lines.push(`${gray} G ${width} w ${x1.toFixed(1)} ${y1.toFixed(1)} m ${x2.toFixed(1)} ${y2.toFixed(1)} l S`);
+    }
+    function truncate(text, width, size) {
+      const maxChars = Math.max(1, Math.floor((width - 6) / charW(size)));
+      return text.length > maxChars ? text.slice(0, Math.max(0, maxChars - 1)) + "." : text;
+    }
+    function addHeading(text, size) {
+      if (cur.y - (size + 8) < BOTTOM_Y) flushPage();
+      addText(MARGIN, cur.y - size, size, text, "F2");
+      cur.y -= size + 8;
+    }
+    function addSmallLine(text, size) {
+      if (cur.y - (size + 4) < BOTTOM_Y) flushPage();
+      addText(MARGIN, cur.y - size, size, text, "F1");
+      cur.y -= size + 4;
+    }
+    function totalWidth(columns) { return columns.reduce((s, c) => s + c.width, 0); }
+    function closeSegment(columns) {
+      if (segmentTopY == null) return;
+      let x = MARGIN;
+      addLine(x, segmentTopY, x, cur.y, 0.3, 0.6);
+      columns.forEach((col) => {
+        x += col.width;
+        addLine(x, segmentTopY, x, cur.y, 0.55, 0.4);
+      });
+      segmentTopY = null;
+    }
+    function drawHeaderRow(columns) {
+      const topY = cur.y;
+      addLine(MARGIN, topY, MARGIN + totalWidth(columns), topY, 0.25, 0.9);
+      let x = MARGIN;
+      columns.forEach((col) => {
+        addText(x + 3, topY - ROW_H + 4.5, FONT_HEAD, truncate(col.label.toUpperCase(), col.width, FONT_HEAD), "F2");
+        x += col.width;
+      });
+      cur.y = topY - ROW_H;
+      addLine(MARGIN, cur.y, MARGIN + totalWidth(columns), cur.y, 0.25, 0.9);
+      segmentTopY = topY;
+    }
+    function drawRow(columns, values) {
+      const topY = cur.y;
+      let x = MARGIN;
+      columns.forEach((col, i) => {
+        const text = truncate(String(values[i] ?? ""), col.width, FONT_BODY);
+        const tx = col.align === "right" ? x + col.width - 3 - text.length * charW(FONT_BODY) : x + 3;
+        addText(tx, topY - ROW_H + 4.5, FONT_BODY, text, "F1");
+        x += col.width;
+      });
+      cur.y = topY - ROW_H;
+      addLine(MARGIN, cur.y, MARGIN + totalWidth(columns), cur.y, 0.55, 0.4);
+    }
+    function drawTable(columns, rows) {
+      if (cur.y - ROW_H * 2 < BOTTOM_Y) flushPage();
+      drawHeaderRow(columns);
+      rows.forEach((row) => {
+        if (cur.y - ROW_H < BOTTOM_Y) {
+          closeSegment(columns);
+          flushPage();
+          drawHeaderRow(columns);
+        }
+        drawRow(columns, row);
+      });
+      closeSegment(columns);
+    }
+
+    // --- Build the report content ------------------------------------------
+    const COLS = [
+      { label: "Date", width: 52, align: "left" },
+      { label: "Type", width: 52, align: "left" },
+      { label: "Amount", width: 62, align: "right" },
+      { label: "Charge", width: 58, align: "right" },
+      { label: "Total", width: 62, align: "right" },
+      { label: "Ref", width: 80, align: "left" },
+      { label: "Remarks", width: 174, align: "left" },
+    ];
+
+    addHeading(`Wallet Ledger - ${monthLabel(monthCursor)}`, 14);
+    addSmallLine(
+      `Cash In: ${pesoPlain(summary.totalIn)}   Cash Out: ${pesoPlain(summary.totalOut)}   Charges: ${pesoPlain(summary.totalCharges)}   Net: ${pesoPlain(net)}`,
+      9
+    );
+    cur.y -= 6;
+
+    if (monthTx.length === 0) {
+      addSmallLine("No transactions this month.", 9);
+    }
+
+    walletOrder.forEach((w) => {
+      const txs = walletGroups[w];
+      const { gIn, gOut, gNet } = walletGroupTotals(txs);
+      const startBal = walletBalanceAsOf(w, monthStartStr);
+      const endBal = walletBalanceAsOf(w, nextMonthStartStr);
+
+      if (cur.y - 60 < BOTTOM_Y) flushPage();
+      addHeading(`${w}  (${txs.length} tx)`, 11);
+      addSmallLine(`In ${pesoPlain(gIn)}   Out ${pesoPlain(gOut)}   Net ${pesoPlain(gNet)}`, 8.5);
+      addSmallLine(`Starting Balance — Cash ${pesoPlain(startBal.cash)}   Wallet ${pesoPlain(startBal.wallet)}`, 8.5);
+      cur.y -= 2;
+
+      const rows = txs.map((t) => [
+        t.date,
+        t.type === "in" ? "Cash In" : "Cash Out",
+        pesoPlain(t.amount),
+        pesoPlain(t.charge),
+        pesoPlain(txTotal(t)),
+        t.referenceNumber || "-",
+        t.description || "-",
+      ]);
+      drawTable(COLS, rows);
+      cur.y -= 4;
+
+      addSmallLine(`Ending Balance — Cash ${pesoPlain(endBal.cash)}   Wallet ${pesoPlain(endBal.wallet)}`, 8.5);
+      cur.y -= 10;
+    });
+
+    flushPage();
+
+    // --- Assemble the PDF binary -------------------------------------------
+    const fontObjNum = 3, fontBoldObjNum = 4;
+    const pagesObjNum = 2, catalogObjNum = 1;
+    const pageObjNums = [], contentObjNums = [];
+    let next = 5;
+    for (let i = 0; i < pdfPages.length; i++) {
+      pageObjNums.push(next++);
+      contentObjNums.push(next++);
+    }
+
+    const objs = {};
+    objs[catalogObjNum] = `<< /Type /Catalog /Pages ${pagesObjNum} 0 R >>`;
+    objs[pagesObjNum] = `<< /Type /Pages /Kids [${pageObjNums.map((n) => n + " 0 R").join(" ")}] /Count ${pdfPages.length} >>`;
+    objs[fontObjNum] = `<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>`;
+    objs[fontBoldObjNum] = `<< /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold >>`;
+
+    pdfPages.forEach((streamData, i) => {
+      const pageNum = pageObjNums[i];
+      const contentNum = contentObjNums[i];
+      objs[pageNum] = `<< /Type /Page /Parent ${pagesObjNum} 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /Font << /F1 ${fontObjNum} 0 R /F2 ${fontBoldObjNum} 0 R >> >> /Contents ${contentNum} 0 R >>`;
+      objs[contentNum] = { stream: true, data: streamData };
+    });
+
+    let out = "%PDF-1.4\n";
+    const offsets = {};
+    const maxObjNum = 4 + pdfPages.length * 2;
+    for (let n = 1; n <= maxObjNum; n++) {
+      offsets[n] = out.length;
+      const o = objs[n];
+      if (o && o.stream) {
+        out += `${n} 0 obj\n<< /Length ${o.data.length} >>\nstream\n${o.data}\nendstream\nendobj\n`;
+      } else {
+        out += `${n} 0 obj\n${o}\nendobj\n`;
+      }
+    }
+    const xrefStart = out.length;
+    out += `xref\n0 ${maxObjNum + 1}\n0000000000 65535 f \n`;
+    for (let n = 1; n <= maxObjNum; n++) {
+      out += String(offsets[n]).padStart(10, "0") + " 00000 n \n";
+    }
+    out += `trailer\n<< /Size ${maxObjNum + 1} /Root ${catalogObjNum} 0 R >>\nstartxref\n${xrefStart}\n%%EOF`;
+
+    triggerDownload(
+      new Blob([out], { type: "application/pdf" }),
+      `wallet-ledger-${monthCursor.getFullYear()}-${String(monthCursor.getMonth() + 1).padStart(2, "0")}.pdf`
+    );
+  }
+
+  const walletBalanceFields = (
+    <div className="wallet-balance-list">
+      {WALLETS.map((w) => (
+        <div key={w} className="wallet-balance-row">
+          <div className="wallet-balance-row-name">{w}</div>
+          <div className="wallet-balance-row-inputs">
+            <div>
+              <label className="field-label">Cash Balance</label>
+              <input
+                className="field-input"
+                type="number"
+                step="0.01"
+                placeholder="0.00"
+                value={walletInputs[w]?.cash ?? ""}
+                onChange={(e) => setWalletInputs((prev) => ({ ...prev, [w]: { ...prev[w], cash: e.target.value } }))}
+              />
+            </div>
+            <div>
+              <label className="field-label">Wallet Balance</label>
+              <input
+                className="field-input"
+                type="number"
+                step="0.01"
+                placeholder="0.00"
+                value={walletInputs[w]?.wallet ?? ""}
+                onChange={(e) => setWalletInputs((prev) => ({ ...prev, [w]: { ...prev[w], wallet: e.target.value } }))}
+              />
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+
+  if (!state) {
+    return (
+      <div className="ledger-root">
+        <style>{baseStyles}</style>
+        <div className="ledger-container"><div className="empty-card">Loading…</div></div>
+      </div>
+    );
+  }
+
+  if (state.walletBalances == null) {
+    return (
+      <div className="ledger-root">
+        <style>{baseStyles}</style>
+        <div className="ledger-container">
+          <div className="onboard-card">
+            <Wallet size={28} color="#D4A017" strokeWidth={1.8} />
+            <h1 className="onboard-title">Set your starting balances</h1>
+            <p className="onboard-sub">Add a Cash Balance and Wallet Balance for each wallet you use. Leave any blank for 0 — you can always add more later.</p>
+            {walletBalanceFields}
+            <button className="primary-btn" type="button" onClick={saveWalletBalances}>
+              Start tracking
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="ledger-root">
+      <style>{baseStyles}</style>
+
+      <div className="ledger-container no-print">
+        <div className="ledger-header">
+          <div className="brand">
+            <Wallet size={20} color="#D4A017" strokeWidth={2} />
+            <span>Wallet Ledger</span>
+          </div>
+          <button className="icon-btn" onClick={openWalletSettings} aria-label="Wallet balances">
+            <Settings2 size={17} />
+          </button>
+        </div>
+
+        <div className="balance-note">
+          <div className="balance-note-split">
+            <div>
+              <div className="balance-note-label">Total Cash</div>
+              <div className="balance-note-amount small">{peso(totalCash)}</div>
+            </div>
+            <div>
+              <div className="balance-note-label">Total Wallet</div>
+              <div className="balance-note-amount small">{peso(totalWalletBal)}</div>
+            </div>
+          </div>
+          <div className="balance-note-actions">
+            <button className="pill-btn in" onClick={() => { setForm((f) => ({ ...f, type: "in" })); setShowAdd(true); }}>
+              <ArrowDownCircle size={15} /> Cash In
+            </button>
+            <button className="pill-btn out" onClick={() => { setForm((f) => ({ ...f, type: "out" })); setShowAdd(true); }}>
+              <ArrowUpCircle size={15} /> Cash Out
+            </button>
+          </div>
+        </div>
+
+        {activeWallets.length === 0 ? (
+          <button className="wallet-chip-empty wallet-table-empty" onClick={openWalletSettings}>
+            + Add a wallet balance
+          </button>
+        ) : (
+          <div className="wallet-table-wrap">
+            <table className="wallet-table">
+              <thead>
+                <tr>
+                  <th></th>
+                  {activeWallets.map((w) => <th key={w}>{w}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td className="row-label">Cash Balance</td>
+                  {activeWallets.map((w) => (
+                    <td key={w} className={walletTotals[w].cash < 0 ? "neg" : ""}>{peso(walletTotals[w].cash)}</td>
+                  ))}
+                </tr>
+                <tr>
+                  <td className="row-label">Wallet Balance</td>
+                  {activeWallets.map((w) => (
+                    <td key={w} className={walletTotals[w].wallet < 0 ? "neg" : ""}>{peso(walletTotals[w].wallet)}</td>
+                  ))}
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        <div className="month-bar">
+          <button className="icon-btn" onClick={() => setMonthCursor((d) => new Date(d.getFullYear(), d.getMonth() - 1, 1))} aria-label="Previous month">
+            <ChevronLeft size={17} />
+          </button>
+          <span className="month-label">{monthLabel(monthCursor)}</span>
+          <button className="icon-btn" onClick={() => setMonthCursor((d) => new Date(d.getFullYear(), d.getMonth() + 1, 1))} aria-label="Next month">
+            <ChevronRight size={17} />
+          </button>
+        </div>
+
+        <div className="summary-strip">
+          <div className="stat">
+            <span className="stat-label">Cash In</span>
+            <span className="stat-value in">{peso(summary.totalIn)}</span>
+          </div>
+          <div className="stat">
+            <span className="stat-label">Cash Out</span>
+            <span className="stat-value out">{peso(summary.totalOut)}</span>
+          </div>
+          <div className="stat">
+            <span className="stat-label">Charges</span>
+            <span className="stat-value muted">{peso(summary.totalCharges)}</span>
+          </div>
+          <div className="stat">
+            <span className="stat-label">Net</span>
+            <span className={`stat-value ${net >= 0 ? "in" : "out"}`}>{net >= 0 ? "+" : ""}{peso(net)}</span>
+          </div>
+        </div>
+
+        <div className="report-bar">
+          <span className="report-bar-label"><Receipt size={13} /> {monthTx.length} transaction{monthTx.length === 1 ? "" : "s"}</span>
+          <div className="report-actions">
+            <button className="ghost-btn" onClick={() => setShowReport(true)} disabled={monthTx.length === 0}>
+              <Eye size={14} /> View Report
+            </button>
+          </div>
+        </div>
+
+        {monthTx.length === 0 ? (
+          <div className="empty-card">No transactions this month yet.</div>
+        ) : (
+          <div className="tx-list">
+            {monthTx.map((t) => (
+              <div className="tx-row" key={t.id}>
+                <div className={`tx-flag ${t.type}`}>{t.type === "in" ? <ArrowDownCircle size={17} /> : <ArrowUpCircle size={17} />}</div>
+                <div className="tx-main">
+                  <div className="tx-top">
+                    <span className="tx-wallet">{t.wallet}</span>
+                    <span className="tx-date">{t.date}</span>
+                  </div>
+                  {(t.description || t.referenceNumber) && (
+                    <div className="tx-desc">
+                      {t.description}
+                      {t.referenceNumber && <span className="tx-ref"> · Ref {t.referenceNumber}</span>}
+                    </div>
+                  )}
+                </div>
+                <div className="tx-amounts">
+                  <span className={`tx-amount ${t.type}`}>{t.type === "in" ? "+" : "-"}{peso(txTotal(t))}</span>
+                  {t.charge > 0 && <span className="tx-charge">{peso(t.amount)} {t.type === "in" ? "+" : "−"} {peso(t.charge)} charge</span>}
+                </div>
+                <button className="tx-delete" onClick={() => deleteTransaction(t.id)} aria-label="Delete transaction">
+                  <Trash2 size={14} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {showReport && (
+        <div className="modal-overlay no-print" onClick={() => setShowReport(false)}>
+          <div className="modal-card report-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h2 className="modal-title">{monthLabel(monthCursor)} Report</h2>
+              <button className="icon-btn" onClick={() => setShowReport(false)} aria-label="Close"><X size={18} /></button>
+            </div>
+
+            <div className="summary-strip report-summary">
+              <div className="stat">
+                <span className="stat-label">Cash In</span>
+                <span className="stat-value in">{peso(summary.totalIn)}</span>
+              </div>
+              <div className="stat">
+                <span className="stat-label">Cash Out</span>
+                <span className="stat-value out">{peso(summary.totalOut)}</span>
+              </div>
+              <div className="stat">
+                <span className="stat-label">Charges</span>
+                <span className="stat-value muted">{peso(summary.totalCharges)}</span>
+              </div>
+              <div className="stat">
+                <span className="stat-label">Net</span>
+                <span className={`stat-value ${net >= 0 ? "in" : "out"}`}>{net >= 0 ? "+" : ""}{peso(net)}</span>
+              </div>
+            </div>
+
+            <div className="wallet-groups">
+              {walletOrder.map((w) => {
+                const txs = walletGroups[w];
+                const { gIn, gOut, gNet } = walletGroupTotals(txs);
+                const startBal = walletBalanceAsOf(w, monthStartStr);
+                const endBal = walletBalanceAsOf(w, nextMonthStartStr);
+                return (
+                  <div className="wallet-group" key={w}>
+                    <div className="wallet-group-head">
+                      <span className="wallet-group-name">{w}</span>
+                      <span className="wallet-group-stats">
+                        {txs.length} tx · In {peso(gIn)} · Out {peso(gOut)} · Net {gNet >= 0 ? "+" : ""}{peso(gNet)}
+                      </span>
+                    </div>
+                    <div className="wallet-group-balances">
+                      <span><strong>Starting</strong> — Cash {peso(startBal.cash)} · Wallet {peso(startBal.wallet)}</span>
+                      <span><strong>Ending</strong> — Cash {peso(endBal.cash)} · Wallet {peso(endBal.wallet)}</span>
+                    </div>
+                    <div className="report-table-wrap">
+                      <table className="report-table">
+                        <thead>
+                          <tr><th>Date</th><th>Type</th><th>Amount</th><th>Charge</th><th>Total</th><th>Ref</th><th>Remarks</th></tr>
+                        </thead>
+                        <tbody>
+                          {txs.map((t) => (
+                            <tr key={t.id}>
+                              <td>{t.date}</td>
+                              <td className={t.type}>{t.type === "in" ? "Cash In" : "Cash Out"}</td>
+                              <td>{peso(t.amount)}</td>
+                              <td>{t.charge > 0 ? peso(t.charge) : "—"}</td>
+                              <td className={t.type}>{peso(txTotal(t))}</td>
+                              <td>{t.referenceNumber || "—"}</td>
+                              <td>{t.description || "—"}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="report-actions report-modal-actions">
+              <button className="ghost-btn" onClick={downloadCSV}>
+                <Download size={14} /> Download CSV
+              </button>
+              <button className="ghost-btn" onClick={downloadPDF}>
+                <FileText size={14} /> Download PDF
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showAdd && (
+        <div className="modal-overlay no-print" onClick={() => setShowAdd(false)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h2 className="modal-title">{form.type === "in" ? "Cash In" : "Cash Out"}</h2>
+              <button className="icon-btn" onClick={() => setShowAdd(false)} aria-label="Close"><X size={18} /></button>
+            </div>
+            <div className="type-toggle">
+              <button type="button" className={form.type === "in" ? "active in" : ""} onClick={() => setForm((f) => ({ ...f, type: "in" }))}>Cash In</button>
+              <button type="button" className={form.type === "out" ? "active out" : ""} onClick={() => setForm((f) => ({ ...f, type: "out" }))}>Cash Out</button>
+            </div>
+            <div>
+              <label className="field-label">Amount</label>
+              <input className="field-input" type="number" step="0.01" placeholder="0.00"
+                value={form.amount} onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value }))} />
+
+              <label className="field-label">Charges (optional)</label>
+              <input className="field-input" type="number" step="0.01" placeholder="0.00"
+                value={form.charge} onChange={(e) => setForm((f) => ({ ...f, charge: e.target.value }))} />
+
+              <div className="field-pair">
+                <div>
+                  <label className="field-label">Date</label>
+                  <input className="field-input" type="date"
+                    value={form.date} onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))} />
+                </div>
+                <div>
+                  <label className="field-label">Wallet Used</label>
+                  <select className="field-input" value={form.wallet} onChange={(e) => setForm((f) => ({ ...f, wallet: e.target.value }))}>
+                    {WALLETS.map((w) => <option key={w} value={w}>{w}</option>)}
+                  </select>
+                </div>
+              </div>
+
+              <label className="field-label">Reference Number (optional)</label>
+              <input className="field-input" type="text" placeholder="e.g. 0123456789012"
+                value={form.referenceNumber} onChange={(e) => setForm((f) => ({ ...f, referenceNumber: e.target.value }))} />
+
+              <label className="field-label">Description / Remarks (optional)</label>
+              <textarea className="field-input" rows={2} placeholder="What was this for?"
+                value={form.description} onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))} />
+
+              <button className="primary-btn" type="button" onClick={addTransaction} disabled={!form.amount}>
+                Save {form.type === "in" ? "Cash In" : "Cash Out"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showBalanceModal && (
+        <div className="modal-overlay no-print" onClick={() => setShowBalanceModal(false)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h2 className="modal-title">Wallet Balances</h2>
+              <button className="icon-btn" onClick={() => setShowBalanceModal(false)} aria-label="Close"><X size={18} /></button>
+            </div>
+            <p className="onboard-sub" style={{ textAlign: "left", marginTop: -8 }}>
+              These are opening balances — adjust them any time a wallet's real-world balance needs correcting.
+            </p>
+            {walletBalanceFields}
+            <button className="primary-btn" type="button" onClick={saveWalletBalances}>Save</button>
+
+            <div className="danger-zone">
+              {!confirmReset ? (
+                <button className="danger-btn" type="button" onClick={() => setConfirmReset(true)}>
+                  <Trash2 size={14} /> Delete All Transactions &amp; Reset Balances
+                </button>
+              ) : (
+                <div className="danger-confirm">
+                  <p className="danger-confirm-text">
+                    This permanently deletes every transaction and clears all wallet balances back to setup. This can't be undone.
+                  </p>
+                  <div className="danger-confirm-actions">
+                    <button className="ghost-btn" type="button" onClick={() => setConfirmReset(false)}>Cancel</button>
+                    <button className="danger-btn solid" type="button" onClick={resetEverything}>Yes, delete everything</button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {error && <div className="toast">{error}</div>}
+    </div>
+  );
+}
+
+const baseStyles = `
+  @import url('https://fonts.googleapis.com/css2?family=Sora:wght@600;700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@500&display=swap');
+
+  .ledger-root {
+    min-height: 100vh; background: #F4F7F6; color: #14251F;
+    font-family: 'Inter', sans-serif; padding: 28px 18px 80px; box-sizing: border-box;
+  }
+  .ledger-container { max-width: 520px; margin: 0 auto; }
+  .print-only { display: none; }
+
+  .ledger-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }
+  .brand { display: flex; align-items: center; gap: 8px; font-family: 'Sora', sans-serif; font-weight: 700; font-size: 17px; }
+  .icon-btn { background: #FFFFFF; border: 1px solid #E3E8E6; border-radius: 9px; padding: 7px; cursor: pointer; color: #14251F; display: flex; transition: border-color 0.15s ease; }
+  .icon-btn:hover { border-color: #C7D0CC; }
+  .icon-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  .balance-note {
+    background: linear-gradient(155deg, #14251F 0%, #1C332A 100%);
+    border-radius: 18px; padding: 24px 22px; color: #F4F7F6; margin-bottom: 18px;
+    box-shadow: 0 10px 30px -14px #14251F55;
+  }
+  .balance-note-label { font-family: 'IBM Plex Mono', monospace; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: #9FB3AA; }
+  .balance-note-amount { font-family: 'Sora', sans-serif; font-weight: 700; font-size: 34px; color: #E8C55B; margin: 4px 0 16px; letter-spacing: -0.01em; }
+  .balance-note-amount.small { font-size: 24px; margin: 4px 0 0; }
+  .balance-note-split { display: flex; gap: 32px; margin-bottom: 18px; }
+  .balance-note-actions { display: flex; gap: 10px; }
+  .pill-btn { display: flex; align-items: center; gap: 6px; border: none; border-radius: 999px; padding: 9px 15px; font-family: 'Inter', sans-serif; font-weight: 600; font-size: 13.5px; cursor: pointer; transition: transform 0.15s ease; }
+  .pill-btn:hover { transform: translateY(-1px); }
+  .pill-btn.in { background: #1E8F71; color: #F4F7F6; }
+  .pill-btn.out { background: #C0392B; color: #F4F7F6; }
+
+  .month-bar { display: flex; align-items: center; justify-content: center; gap: 14px; margin-bottom: 14px; }
+  .month-label { font-family: 'Sora', sans-serif; font-weight: 700; font-size: 14.5px; min-width: 150px; text-align: center; }
+
+  .wallet-chip-empty { flex-shrink: 0; background: #FFFFFF; border: 1px dashed #C7D0CC; border-radius: 12px; padding: 9px 16px; font-size: 12.5px; color: #6B7B75; cursor: pointer; font-family: 'Inter', sans-serif; width: 100%; text-align: center; }
+  .wallet-chip-empty:hover { border-color: #1E8F71; color: #1E8F71; }
+  .wallet-table-empty { margin-bottom: 18px; }
+
+  .wallet-table-wrap { overflow-x: auto; border: 1px solid #E3E8E6; border-radius: 12px; margin-bottom: 18px; background: #FFFFFF; }
+  .wallet-table { width: 100%; border-collapse: collapse; }
+  .wallet-table th { text-align: right; font-family: 'Sora', sans-serif; font-weight: 700; font-size: 13px; padding: 10px 14px; border-bottom: 1px solid #E3E8E6; white-space: nowrap; }
+  .wallet-table th:first-child { text-align: left; }
+  .wallet-table td { text-align: right; font-family: 'IBM Plex Mono', monospace; font-size: 12.5px; padding: 9px 14px; border-bottom: 1px solid #F0F3F2; white-space: nowrap; }
+  .wallet-table tr:last-child td { border-bottom: none; }
+  .wallet-table td.row-label { text-align: left; font-family: 'IBM Plex Mono', monospace; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.03em; color: #6B7B75; }
+  .wallet-table td.neg { color: #C0392B; }
+
+  .wallet-balance-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; }
+  .wallet-balance-row { border-bottom: 1px solid #F0F3F2; padding-bottom: 8px; }
+  .wallet-balance-row-name { font-family: 'Sora', sans-serif; font-weight: 700; font-size: 13px; margin-bottom: 6px; text-align: left; }
+  .wallet-balance-row-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+
+  .wallet-groups { margin-bottom: 4px; }
+  .wallet-group { margin-bottom: 20px; }
+  .wallet-group-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 4px; flex-wrap: wrap; }
+  .wallet-group-name { font-family: 'Sora', sans-serif; font-weight: 700; font-size: 14px; }
+  .wallet-group-stats { font-family: 'IBM Plex Mono', monospace; font-size: 10.5px; color: #6B7B75; }
+  .wallet-group-balances { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 11px; color: #6B7B75; margin-bottom: 8px; }
+  .wallet-group-balances strong { color: #14251F; font-weight: 600; }
+
+  .summary-strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 16px; }
+  .stat { background: #FFFFFF; border: 1px solid #E3E8E6; border-radius: 12px; padding: 10px 8px; text-align: center; }
+  .stat-label { display: block; font-family: 'IBM Plex Mono', monospace; font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.03em; color: #6B7B75; margin-bottom: 4px; }
+  .stat-value { font-family: 'Sora', sans-serif; font-weight: 700; font-size: 13px; }
+  .stat-value.in { color: #1E8F71; }
+  .stat-value.out { color: #C0392B; }
+  .stat-value.muted { color: #6B7B75; }
+
+  .report-bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .report-bar-label { display: flex; align-items: center; gap: 5px; font-size: 12.5px; color: #6B7B75; }
+  .report-actions { display: flex; gap: 8px; }
+  .ghost-btn { display: flex; align-items: center; gap: 5px; background: #FFFFFF; border: 1px solid #E3E8E6; border-radius: 8px; padding: 6px 11px; font-size: 12.5px; font-weight: 600; cursor: pointer; color: #14251F; }
+  .ghost-btn:hover { border-color: #C7D0CC; }
+  .ghost-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  .empty-card { background: #FFFFFF; border: 1px dashed #C7D0CC; border-radius: 14px; padding: 36px 20px; text-align: center; color: #6B7B75; font-size: 13.5px; }
+
+  .tx-list { display: flex; flex-direction: column; gap: 8px; }
+  .tx-row {
+    display: flex; align-items: flex-start; gap: 10px; background: #FFFFFF; border: 1px solid #E3E8E6;
+    border-radius: 12px; padding: 12px 12px 12px 10px; position: relative;
+  }
+  .tx-row::before {
+    content: ""; position: absolute; left: -1px; top: 8px; bottom: 8px; width: 3px;
+    border-radius: 3px; background: #E3E8E6;
+  }
+  .tx-flag { flex-shrink: 0; margin-top: 1px; }
+  .tx-flag.in { color: #1E8F71; }
+  .tx-flag.out { color: #C0392B; }
+  .tx-main { flex: 1; min-width: 0; }
+  .tx-top { display: flex; align-items: baseline; gap: 8px; }
+  .tx-wallet { font-weight: 600; font-size: 13.5px; }
+  .tx-date { font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #6B7B75; }
+  .tx-desc { font-size: 12.5px; color: #6B7B75; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tx-ref { font-family: 'IBM Plex Mono', monospace; }
+  .tx-amounts { display: flex; flex-direction: column; align-items: flex-end; flex-shrink: 0; }
+  .tx-amount { font-family: 'IBM Plex Mono', monospace; font-weight: 500; font-size: 13.5px; }
+  .tx-amount.in { color: #1E8F71; }
+  .tx-amount.out { color: #C0392B; }
+  .tx-charge { font-size: 10.5px; color: #6B7B75; margin-top: 2px; }
+  .tx-delete { background: none; border: none; color: #C7D0CC; cursor: pointer; padding: 3px; flex-shrink: 0; }
+  .tx-delete:hover { color: #C0392B; }
+
+  .onboard-card { background: #FFFFFF; border: 1px solid #E3E8E6; border-radius: 18px; padding: 32px 26px; text-align: center; margin-top: 60px; }
+  .onboard-title { font-family: 'Sora', sans-serif; font-weight: 700; font-size: 19px; margin: 14px 0 6px; }
+  .onboard-sub { font-size: 13.5px; color: #6B7B75; margin-bottom: 20px; }
+
+  .modal-overlay { position: fixed; inset: 0; background: #14251F66; display: flex; align-items: center; justify-content: center; z-index: 50; padding: 20px; box-sizing: border-box; }
+  .modal-card { background: #FFFFFF; border-radius: 18px; padding: 22px; width: 100%; max-width: 400px; max-height: 90vh; overflow-y: auto; }
+  .report-modal { max-width: 640px; }
+  .report-summary { grid-template-columns: repeat(4, 1fr); margin-bottom: 16px; }
+  .report-table-wrap { overflow-x: auto; border: 1px solid #E3E8E6; border-radius: 10px; margin-bottom: 16px; }
+  .report-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .report-table th { text-align: left; background: #F4F7F6; color: #6B7B75; font-family: 'IBM Plex Mono', monospace; font-size: 10px; text-transform: uppercase; letter-spacing: 0.03em; padding: 8px 10px; white-space: nowrap; }
+  .report-table td { padding: 8px 10px; border-top: 1px solid #E3E8E6; white-space: nowrap; }
+  .report-table td.in { color: #1E8F71; font-weight: 600; }
+  .report-table td.out { color: #C0392B; font-weight: 600; }
+  .report-modal-actions { justify-content: flex-end; }
+  .modal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+  .modal-title { font-family: 'Sora', sans-serif; font-weight: 700; font-size: 17px; margin: 0; }
+
+  .type-toggle { display: flex; gap: 8px; margin-bottom: 16px; }
+  .type-toggle button { flex: 1; padding: 9px; border-radius: 9px; border: 1px solid #E3E8E6; background: #FFFFFF; font-weight: 600; font-size: 13px; cursor: pointer; color: #6B7B75; }
+  .type-toggle button.active.in { background: #1E8F71; border-color: #1E8F71; color: #fff; }
+  .type-toggle button.active.out { background: #C0392B; border-color: #C0392B; color: #fff; }
+
+  .field-label { font-family: 'IBM Plex Mono', monospace; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.04em; color: #6B7B75; display: block; margin-bottom: 5px; }
+  .field-input { width: 100%; background: #F4F7F6; border: 1px solid #E3E8E6; border-radius: 9px; color: #14251F; font-family: 'Inter', sans-serif; font-size: 14px; padding: 10px 12px; box-sizing: border-box; margin-bottom: 14px; }
+  .field-input:focus { outline: none; border-color: #1E8F71; }
+  .field-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+  .primary-btn { width: 100%; background: #14251F; color: #F4F7F6; border: none; font-family: 'Inter', sans-serif; font-weight: 600; font-size: 14.5px; padding: 12px; border-radius: 10px; cursor: pointer; }
+  .primary-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  .danger-zone { margin-top: 18px; padding-top: 16px; border-top: 1px dashed #E3E8E6; }
+  .danger-btn { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; background: #FFFFFF; border: 1px solid #E8C4BE; color: #C0392B; font-family: 'Inter', sans-serif; font-weight: 600; font-size: 13px; padding: 10px; border-radius: 9px; cursor: pointer; }
+  .danger-btn:hover { background: #FBEEEC; }
+  .danger-btn.solid { background: #C0392B; border-color: #C0392B; color: #fff; }
+  .danger-btn.solid:hover { background: #A5301F; }
+  .danger-confirm { background: #FBEEEC; border: 1px solid #E8C4BE; border-radius: 10px; padding: 12px; }
+  .danger-confirm-text { font-size: 12.5px; color: #8A2E22; margin: 0 0 10px; line-height: 1.4; }
+  .danger-confirm-actions { display: flex; gap: 8px; }
+  .danger-confirm-actions .ghost-btn { flex: 1; justify-content: center; }
+  .danger-confirm-actions .danger-btn { flex: 1; }
+
+  .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: #C0392B; color: #fff; font-size: 13px; font-weight: 600; padding: 10px 16px; border-radius: 999px; }
+
+  @media print {
+    .no-print { display: none !important; }
+    .print-only { display: block !important; font-family: 'Inter', sans-serif; color: #14251F; }
+    .print-only table { width: 100%; border-collapse: collapse; margin-top: 14px; }
+    .print-only th, .print-only td { border: 1px solid #ccc; padding: 6px 8px; font-size: 11px; text-align: left; }
+  }
+`;
+
+const root = ReactDOM.createRoot(document.getElementById("root"));
+root.render(<App />);
+
+</script>
+
+<script>
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("sw.js").catch(() => {});
+    });
+  }
+</script>
+</body>
+</html>
